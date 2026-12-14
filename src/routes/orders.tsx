@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { RefreshCw, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { PageGuide } from "@/components/page-guide";
@@ -8,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useStockStore } from "@/lib/store";
 import { formatINR } from "@/lib/utils";
 import { useT } from "@/lib/i18n-context";
+import { encodeOrder } from "@/lib/shop-order";
 
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
@@ -16,10 +18,130 @@ export const Route = createFileRoute("/orders")({
 function OrdersPage() {
   const { t } = useT();
   const orders = useStockStore((s) => s.shopOrders);
+  const shop = useStockStore((s) => s.shop);
+  const shopCode = useStockStore((s) => s.shopCode);
+  const products = useStockStore((s) => s.products);
   const importShopOrder = useStockStore((s) => s.importShopOrder);
   const setStatus = useStockStore((s) => s.setShopOrderStatus);
   const bill = useStockStore((s) => s.billShopOrder);
   const [raw, setRaw] = useState("");
+  const [syncing, setSyncing] = useState(false);
+
+  const publishCatalog = useCallback(async () => {
+    try {
+      const res = await fetch("/api/public/shop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: shopCode || "DEFAULT",
+          shop: {
+            name: shop.name,
+            tagline: shop.tagline,
+            address: shop.address,
+            city: shop.city,
+            phone: shop.phone,
+            whatsapp: shop.whatsapp,
+            hours: shop.hours,
+          },
+          products: products.map((p) => ({
+            id: p.id,
+            code: p.code,
+            name: p.name,
+            unitPrice: p.unitPrice,
+            mrp: p.mrp,
+            quantity: p.quantity,
+          })),
+        }),
+      });
+      if (res.ok) toast.success("Catalog published to Customer App");
+    } catch {
+      toast.error("Could not publish catalog");
+    }
+  }, [shopCode, shop, products]);
+
+  const syncOrders = useCallback(
+    async (silent = false) => {
+      setSyncing(true);
+      try {
+        const res = await fetch(
+          `/api/public/orders?code=${encodeURIComponent(shopCode || "DEFAULT")}`,
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          orders?: Array<{
+            id: string;
+            customerName: string;
+            customerPhone: string;
+            note: string;
+            fulfillment: "pickup" | "delivery";
+            lines: Array<{
+              productCode: string;
+              productName: string;
+              quantity: number;
+              unitPrice: number;
+            }>;
+            total: number;
+            status: string;
+          }>;
+        };
+        let added = 0;
+        const existingNotes = new Set(
+          useStockStore.getState().shopOrders.map((o) => `${o.customerName}|${o.total}|${o.lines.length}`),
+        );
+        for (const remote of data.orders ?? []) {
+          if (remote.status === "cancelled" || remote.status === "billed") continue;
+          const sig = `${remote.customerName}|${remote.total}|${remote.lines.length}`;
+          if (existingNotes.has(sig)) continue;
+          const token = encodeOrder({
+            v: 1,
+            name: remote.customerName,
+            phone: remote.customerPhone,
+            note: `[${remote.id}] ${remote.note}`.trim(),
+            fulfill: remote.fulfillment,
+            lines: remote.lines,
+            total: remote.total,
+          });
+          const imported = importShopOrder(token);
+          if (imported.ok) {
+            existingNotes.add(sig);
+            added += 1;
+          }
+        }
+        if (!silent) {
+          toast.success(
+            added > 0
+              ? `Synced ${added} new customer order(s)`
+              : "Orders are up to date",
+          );
+        }
+      } catch {
+        if (!silent) toast.error("Could not sync live orders");
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [shopCode, importShopOrder],
+  );
+
+  useEffect(() => {
+    void syncOrders(true);
+    const id = setInterval(() => void syncOrders(true), 15000);
+    return () => clearInterval(id);
+  }, [syncOrders]);
+
+  const syncRemoteStatus = async (note: string | null | undefined, status: string) => {
+    const m = note?.match(/\[(ORD-[A-Z0-9]+)\]/);
+    if (!m?.[1]) return;
+    try {
+      await fetch("/api/public/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: m[1], status }),
+      });
+    } catch {
+      /* non-fatal */
+    }
+  };
 
   const paste = () => {
     const res = importShopOrder(raw);
@@ -35,6 +157,26 @@ function OrdersPage() {
     <AppShell title={t("ord.title")} subtitle={t("ord.sub")}>
       <div className="space-y-3.5 fade-in">
         <PageGuide text={t("guide.orders")} />
+
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            variant="secondary"
+            className="gap-1.5"
+            onClick={() => void syncOrders(false)}
+            disabled={syncing}
+          >
+            <RefreshCw className={`size-4 ${syncing ? "animate-spin" : ""}`} />
+            Sync Live Orders
+          </Button>
+          <Button
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => void publishCatalog()}
+          >
+            <UploadCloud className="size-4" />
+            Publish Catalog
+          </Button>
+        </div>
         <Card className="border-0">
           <CardContent className="space-y-2 py-4">
             <p className="text-sm text-muted">{t("ord.pasteHint")}</p>
@@ -84,14 +226,20 @@ function OrdersPage() {
                           onClick={() => {
                             const res = bill(o.id);
                             if (!res.ok) toast.error(res.error);
-                            else toast.success(res.billNo);
+                            else {
+                              toast.success(res.billNo);
+                              void syncRemoteStatus(o.note, "billed");
+                            }
                           }}
                         >
                           {t("ord.bill")}
                         </Button>
                         <Button
                           variant="outline"
-                          onClick={() => setStatus(o.id, "cancelled")}
+                          onClick={() => {
+                            setStatus(o.id, "cancelled");
+                            void syncRemoteStatus(o.note, "cancelled");
+                          }}
                         >
                           {t("common.cancel")}
                         </Button>

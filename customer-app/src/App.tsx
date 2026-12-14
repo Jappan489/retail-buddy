@@ -1,0 +1,861 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Bell,
+  CheckCircle2,
+  Clock,
+  Home,
+  MapPin,
+  Minus,
+  Package,
+  Phone,
+  Plus,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  ShoppingCart,
+  Store,
+  UserRound,
+} from "lucide-react";
+
+type Product = {
+  id: string;
+  code: string;
+  name: string;
+  unitPrice: number;
+  mrp?: number | null;
+  quantity: number;
+};
+
+type ShopInfo = {
+  code: string;
+  name: string;
+  tagline: string;
+  address: string;
+  city: string;
+  phone: string;
+  whatsapp: string;
+  hours: string;
+};
+
+type CartLine = {
+  code: string;
+  name: string;
+  price: number;
+  qty: number;
+};
+
+type CustomerOrder = {
+  id: string;
+  customerName: string;
+  customerPhone: string;
+  fulfillment: "pickup" | "delivery";
+  lines: Array<{
+    productCode: string;
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+  total: number;
+  status: string;
+  createdAt: string;
+};
+
+type Tab = "home" | "orders" | "cart" | "account";
+
+const DEFAULT_SHOP_API =
+  typeof window !== "undefined" && window.location.hostname === "localhost"
+    ? ""
+    : "https://retail-buddy.vercel.app";
+
+const CATEGORIES = [
+  {
+    id: "fruits",
+    label: "Fruits & Vegetables",
+    emoji: "🍎",
+    bg: "bg-[#FDECEC]",
+    query: "apple fruit veg tomato potato onion",
+  },
+  {
+    id: "dairy",
+    label: "Dairy & Eggs",
+    emoji: "🥛",
+    bg: "bg-[#E9F3FF]",
+    query: "milk curd paneer butter egg amul dairy",
+  },
+  {
+    id: "snacks",
+    label: "Snacks & Namkeen",
+    emoji: "🍟",
+    bg: "bg-[#FFF5D6]",
+    query: "maggi chips biscuit namkeen bhujia parle",
+  },
+  {
+    id: "staples",
+    label: "Staples",
+    emoji: "🌾",
+    bg: "bg-[#F5EFE6]",
+    query: "atta rice dal sugar salt oil ghee",
+  },
+  {
+    id: "beverages",
+    label: "Beverages",
+    emoji: "🥤",
+    bg: "bg-[#FFF0E0]",
+    query: "tea coffee juice cola sharbat water",
+  },
+  {
+    id: "care",
+    label: "Personal Care",
+    emoji: "🧴",
+    bg: "bg-[#E9F4FF]",
+    query: "soap shampoo paste oil cream",
+  },
+];
+
+function formatINR(n: number) {
+  return `₹${Math.round(n).toLocaleString("en-IN")}`;
+}
+
+export function App() {
+  const [tab, setTab] = useState<Tab>("home");
+  const [shopBaseUrl, setShopBaseUrl] = useState(
+    () => localStorage.getItem("rb_shop_url") ?? DEFAULT_SHOP_API,
+  );
+  const [shopCode, setShopCode] = useState(
+    () => localStorage.getItem("rb_shop_code") || "DEFAULT",
+  );
+  const [shop, setShop] = useState<ShopInfo>({
+    code: "DEFAULT",
+    name: "FreshMart",
+    tagline: "Sab Kuch, Aapke Ghar Tak!",
+    address: "Sector 12, New Delhi",
+    city: "",
+    phone: "",
+    whatsapp: "",
+    hours: "7 AM – 10 PM",
+  });
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loadingShop, setLoadingShop] = useState(true);
+  const [q, setQ] = useState("");
+  const [catId, setCatId] = useState("");
+  const [cart, setCart] = useState<CartLine[]>([]);
+
+  // Customer checkout & profile
+  const [name, setName] = useState(() => localStorage.getItem("rb_cust_name") || "");
+  const [phone, setPhone] = useState(() => localStorage.getItem("rb_cust_phone") || "");
+  const [address, setAddress] = useState(
+    () => localStorage.getItem("rb_cust_addr") || "",
+  );
+  const [note, setNote] = useState("");
+  const [fulfill, setFulfill] = useState<"pickup" | "delivery">("delivery");
+  const [placing, setPlacing] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [orders, setOrders] = useState<CustomerOrder[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("rb_cust_orders") || "[]") as CustomerOrder[];
+    } catch {
+      return [];
+    }
+  });
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 3200);
+  };
+
+  const apiBase = shopBaseUrl.trim().replace(/\/+$/, "");
+
+  const loadShop = useCallback(async () => {
+    setLoadingShop(true);
+    try {
+      const res = await fetch(
+        `${apiBase}/api/public/shop?code=${encodeURIComponent(shopCode)}`,
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          shop: ShopInfo;
+          products: Product[];
+        };
+        if (data.shop) setShop(data.shop);
+        if (Array.isArray(data.products)) setProducts(data.products);
+      }
+    } catch {
+      /* keep cached/default */
+    } finally {
+      setLoadingShop(false);
+    }
+  }, [apiBase, shopCode]);
+
+  const loadOrders = useCallback(async () => {
+    const cleanPhone = phone.replace(/\D/g, "");
+    if (cleanPhone.length < 10) return;
+    try {
+      const res = await fetch(
+        `${apiBase}/api/public/orders?phone=${encodeURIComponent(cleanPhone)}`,
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { orders?: CustomerOrder[] };
+      if (Array.isArray(data.orders) && data.orders.length > 0) {
+        setOrders(data.orders);
+        localStorage.setItem("rb_cust_orders", JSON.stringify(data.orders));
+      }
+    } catch {
+      /* offline */
+    }
+  }, [apiBase, phone]);
+
+  useEffect(() => {
+    void loadShop();
+  }, [loadShop]);
+
+  useEffect(() => {
+    if (tab === "orders") void loadOrders();
+  }, [tab, loadOrders]);
+
+  const catalog = useMemo(() => {
+    let list = products.filter((p) => p.quantity > 0);
+    const term = q.trim().toLowerCase();
+    if (term) {
+      list = list.filter(
+        (p) =>
+          p.name.toLowerCase().includes(term) ||
+          p.code.toLowerCase().includes(term),
+      );
+    } else if (catId) {
+      const cat = CATEGORIES.find((c) => c.id === catId);
+      if (cat) {
+        const keys = cat.query.split(" ");
+        const matched = list.filter((p) =>
+          keys.some((k) => p.name.toLowerCase().includes(k)),
+        );
+        if (matched.length > 0) list = matched;
+      }
+    }
+    return list;
+  }, [products, q, catId]);
+
+  const bump = (p: Product, delta: number) => {
+    setCart((prev) => {
+      const hit = prev.find((c) => c.code === p.code);
+      if (!hit) {
+        return delta > 0
+          ? [...prev, { code: p.code, name: p.name, price: p.unitPrice, qty: 1 }]
+          : prev;
+      }
+      const nextQty = hit.qty + delta;
+      if (nextQty <= 0) return prev.filter((c) => c.code !== p.code);
+      return prev.map((c) => (c.code === p.code ? { ...c, qty: nextQty } : c));
+    });
+  };
+
+  const cartCount = cart.reduce((s, c) => s + c.qty, 0);
+  const cartTotal = cart.reduce((s, c) => s + c.qty * c.price, 0);
+
+  const placeOrder = async () => {
+    if (!cart.length) {
+      showToast("Add items to your cart first");
+      return;
+    }
+    if (!name.trim()) {
+      showToast("Please enter your name");
+      return;
+    }
+    if (phone.replace(/\D/g, "").length < 10) {
+      showToast("Please enter a valid 10-digit phone number");
+      return;
+    }
+    localStorage.setItem("rb_cust_name", name.trim());
+    localStorage.setItem("rb_cust_phone", phone.trim());
+    localStorage.setItem("rb_cust_addr", address.trim());
+
+    setPlacing(true);
+    const fullNote = [address.trim(), note.trim()].filter(Boolean).join(" · ");
+    const orderLines = cart.map((c) => ({
+      productCode: c.code,
+      productName: c.name,
+      quantity: c.qty,
+      unitPrice: c.price,
+    }));
+
+    try {
+      const res = await fetch(`${apiBase}/api/public/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopCode,
+          customerName: name.trim(),
+          customerPhone: phone.trim(),
+          note: fullNote,
+          fulfillment: fulfill,
+          lines: orderLines,
+          total: cartTotal,
+        }),
+      });
+
+      const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Failed to submit order");
+      }
+
+      const newOrder: CustomerOrder = {
+        id: data.id || `ORD-${Date.now()}`,
+        customerName: name.trim(),
+        customerPhone: phone.trim(),
+        fulfillment: fulfill,
+        lines: orderLines,
+        total: cartTotal,
+        status: "new",
+        createdAt: new Date().toISOString(),
+      };
+      const updated = [newOrder, ...orders];
+      setOrders(updated);
+      localStorage.setItem("rb_cust_orders", JSON.stringify(updated));
+      setCart([]);
+      setNote("");
+      setTab("orders");
+      showToast(`Order ${newOrder.id} sent to ${shop.name}!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not send order");
+    } finally {
+      setPlacing(false);
+    }
+  };
+
+  const statusPill = (status: string) => {
+    const s = status.toLowerCase();
+    if (s === "billed" || s === "delivered") {
+      return "bg-[#EAF7EE] text-[#15803D]";
+    }
+    if (s === "cancelled") {
+      return "bg-rose-100 text-rose-700";
+    }
+    return "bg-amber-100 text-amber-800";
+  };
+
+  return (
+    <div className="mx-auto flex min-h-svh max-w-md flex-col bg-[#f4f7f5] pb-24">
+      {/* Top Location Header */}
+      <header className="sticky top-0 z-30 border-b border-[#e5ece8] bg-white/95 px-4 py-3 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EAF7EE] text-[#16A34A]">
+              <MapPin className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64746b]">
+                Shop Location
+              </p>
+              <p className="truncate text-[13px] font-bold text-[#141c17]">
+                {shop.address || shop.city || shop.name}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadShop()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f4f7f5] text-[#141c17]"
+            aria-label="Refresh store"
+          >
+            <Bell className="size-4" />
+          </button>
+        </div>
+      </header>
+
+      {toastMsg ? (
+        <div className="fixed inset-x-0 top-16 z-50 mx-auto max-w-xs rounded-full bg-[#15803D] px-4 py-2 text-center text-xs font-bold text-white shadow-lg">
+          {toastMsg}
+        </div>
+      ) : null}
+
+      {/* Main Content */}
+      <main className="flex-1 space-y-4 px-3.5 pt-3">
+        {tab === "home" ? (
+          <>
+            {/* Green Hero Banner */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#16a34a] to-[#15803d] p-5 text-white shadow-sm">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h1 className="truncate text-[1.45rem] font-extrabold tracking-tight">
+                    {shop.name}
+                  </h1>
+                  <p className="mt-0.5 text-[13px] font-medium text-emerald-50">
+                    {shop.tagline || "Sab Kuch, Aapke Ghar Tak!"}
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] text-emerald-50">
+                    {shop.hours ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-black/15 px-2.5 py-0.5">
+                        <Clock className="size-3" />
+                        {shop.hours}
+                      </span>
+                    ) : null}
+                    {shop.phone ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-black/15 px-2.5 py-0.5">
+                        <Phone className="size-3" />
+                        {shop.phone}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-3xl">
+                  🛍️
+                </span>
+              </div>
+            </div>
+
+            {/* Pill Search */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[#64746b]" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search for groceries..."
+                className="h-11 w-full rounded-full border border-[#e5ece8] bg-white pl-10 pr-4 text-sm outline-none focus:border-[#16a34a]"
+              />
+            </div>
+
+            {/* Shop by Category 3x2 Grid */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[15px] font-extrabold text-[#141c17]">
+                  Shop by Category
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setCatId("")}
+                  className="text-[12px] font-bold text-[#16a34a]"
+                >
+                  See All →
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {CATEGORIES.map((c) => {
+                  const active = catId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setCatId((prev) => (prev === c.id ? "" : c.id))}
+                      className={`flex flex-col items-center gap-1.5 rounded-2xl border p-2.5 text-center transition-all ${
+                        active
+                          ? "border-[#16a34a] bg-[#EAF7EE]"
+                          : "border-[#e5ece8] bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-11 w-11 items-center justify-center rounded-xl text-2xl ${c.bg}`}
+                      >
+                        {c.emoji}
+                      </span>
+                      <span className="line-clamp-2 text-[11px] font-bold leading-tight text-[#141c17]">
+                        {c.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Promo Banner */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#EAF7EE] p-4">
+              <div className="space-y-1.5">
+                <p className="text-[14px] font-extrabold text-[#141c17]">
+                  Fresh &amp; Healthy Groceries
+                </p>
+                <p className="text-[11.5px] font-medium text-[#64746b]">
+                  Delivered Fast from {shop.name}
+                </p>
+                <a
+                  href="#catalog"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#15803d] px-3.5 py-1.5 text-[11.5px] font-bold text-white"
+                >
+                  Order Now →
+                </a>
+              </div>
+              <span className="text-4xl">🧺</span>
+            </div>
+
+            {/* Catalog */}
+            <section id="catalog" className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[15px] font-extrabold text-[#141c17]">
+                  {catId
+                    ? CATEGORIES.find((c) => c.id === catId)?.label
+                    : "Available Items"}
+                </h2>
+                {loadingShop ? (
+                  <RefreshCw className="size-4 animate-spin text-[#16a34a]" />
+                ) : null}
+              </div>
+
+              {catalog.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#cfd9d3] bg-white px-4 py-10 text-center text-sm text-[#64746b]">
+                  No items match right now.
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {catalog.map((p) => {
+                    const inCart = cart.find((c) => c.code === p.code)?.qty ?? 0;
+                    return (
+                      <li
+                        key={p.id || p.code}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-[#e5ece8] bg-white p-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-[14px] font-bold text-[#141c17]">
+                            {p.name}
+                          </p>
+                          <p className="mt-0.5 text-[12px] font-semibold text-[#16a34a]">
+                            {formatINR(p.unitPrice)}
+                            {p.mrp && p.mrp > p.unitPrice ? (
+                              <span className="ml-1.5 text-[11px] font-normal text-[#94a39b] line-through">
+                                {formatINR(p.mrp)}
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+
+                        {inCart === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => bump(p, 1)}
+                            className="rounded-xl bg-[#EAF7EE] px-4 py-2 text-xs font-extrabold text-[#15803D] hover:bg-[#16a34a] hover:text-white"
+                          >
+                            + Add
+                          </button>
+                        ) : (
+                          <div className="flex items-center gap-1.5 rounded-xl bg-[#16a34a] px-1.5 py-1 text-white">
+                            <button
+                              type="button"
+                              onClick={() => bump(p, -1)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15"
+                              aria-label="Decrease"
+                            >
+                              <Minus className="size-3.5" />
+                            </button>
+                            <span className="w-5 text-center text-xs font-extrabold">
+                              {inCart}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => bump(p, 1)}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15"
+                              aria-label="Increase"
+                            >
+                              <Plus className="size-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          </>
+        ) : null}
+
+        {tab === "cart" ? (
+          <section className="space-y-3">
+            <h2 className="text-lg font-extrabold text-[#141c17]">Your Cart</h2>
+            {cart.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-[#cfd9d3] bg-white px-4 py-12 text-center">
+                <ShoppingCart className="mx-auto size-10 text-[#94a39b]" />
+                <p className="mt-2 text-sm font-semibold text-[#64746b]">
+                  Your cart is empty
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab("home")}
+                  className="mt-3 rounded-full bg-[#16a34a] px-5 py-2 text-xs font-bold text-white"
+                >
+                  Browse Groceries
+                </button>
+              </div>
+            ) : (
+              <>
+                <ul className="space-y-2">
+                  {cart.map((c) => (
+                    <li
+                      key={c.code}
+                      className="flex items-center justify-between rounded-2xl bg-white p-3 shadow-2xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold">{c.name}</p>
+                        <p className="text-xs text-[#64746b]">
+                          {formatINR(c.price)} × {c.qty} ={" "}
+                          <span className="font-bold text-[#141c17]">
+                            {formatINR(c.price * c.qty)}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 rounded-xl bg-[#EAF7EE] px-1.5 py-1 text-[#15803D]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            bump(
+                              { id: c.code, code: c.code, name: c.name, unitPrice: c.price, quantity: 99 },
+                              -1,
+                            )
+                          }
+                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white"
+                        >
+                          <Minus className="size-3.5" />
+                        </button>
+                        <span className="w-5 text-center text-xs font-extrabold">
+                          {c.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            bump(
+                              { id: c.code, code: c.code, name: c.name, unitPrice: c.price, quantity: 99 },
+                              1,
+                            )
+                          }
+                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-white"
+                        >
+                          <Plus className="size-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="space-y-2.5 rounded-3xl bg-white p-4 shadow-2xs">
+                  <div className="flex gap-2">
+                    {(["delivery", "pickup"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setFulfill(mode)}
+                        className={`h-9 flex-1 rounded-full text-xs font-bold capitalize ${
+                          fulfill === mode
+                            ? "bg-[#16a34a] text-white"
+                            : "bg-[#f4f7f5] text-[#64746b]"
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your Name *"
+                    className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                  />
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="Phone / WhatsApp Number *"
+                    inputMode="tel"
+                    className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                  />
+                  {fulfill === "delivery" ? (
+                    <input
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                      placeholder="Delivery Address / Flat No."
+                      className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                    />
+                  ) : null}
+                  <input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Note for shop (optional)"
+                    className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                  />
+
+                  <div className="flex items-center justify-between border-t border-[#e5ece8] pt-2.5">
+                    <span className="text-sm font-semibold text-[#64746b]">Total</span>
+                    <span className="text-lg font-extrabold text-[#141c17]">
+                      {formatINR(cartTotal)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={placing}
+                    onClick={() => void placeOrder()}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16a34a] text-sm font-extrabold text-white shadow-sm disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="size-4" />
+                    {placing ? "Sending Order..." : `Place Order · ${formatINR(cartTotal)}`}
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        ) : null}
+
+        {tab === "orders" ? (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-[#141c17]">My Orders</h2>
+              <button
+                type="button"
+                onClick={() => void loadOrders()}
+                className="flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#16a34a] shadow-2xs"
+              >
+                <RefreshCw className="size-3.5" />
+                Refresh
+              </button>
+            </div>
+            {orders.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-[#cfd9d3] bg-white px-4 py-12 text-center text-sm text-[#64746b]">
+                No orders yet. Place your first order from Home!
+              </div>
+            ) : (
+              <ul className="space-y-2.5">
+                {orders.map((o) => (
+                  <li key={o.id} className="rounded-2xl bg-white p-3.5 shadow-2xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF7EE] text-[#16a34a]">
+                          <Package className="size-4" />
+                        </span>
+                        <div>
+                          <p className="text-xs font-extrabold text-[#141c17]">{o.id}</p>
+                          <p className="text-[11px] text-[#64746b] capitalize">
+                            {o.fulfillment} · {new Date(o.createdAt).toLocaleDateString("en-IN")}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${statusPill(o.status)}`}
+                      >
+                        {o.status}
+                      </span>
+                    </div>
+                    <ul className="mt-2 space-y-0.5 border-t border-[#e5ece8] pt-2 text-xs text-[#64746b]">
+                      {o.lines.map((l) => (
+                        <li key={l.productCode} className="flex justify-between">
+                          <span>
+                            {l.productName} × {l.quantity}
+                          </span>
+                          <span>{formatINR(l.quantity * l.unitPrice)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 flex justify-between border-t border-[#e5ece8] pt-2 text-xs font-extrabold text-[#141c17]">
+                      <span>Total</span>
+                      <span>{formatINR(o.total)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        ) : null}
+
+        {tab === "account" ? (
+          <section className="space-y-3">
+            <h2 className="text-lg font-extrabold text-[#141c17]">Account &amp; Store</h2>
+            <div className="space-y-3 rounded-3xl bg-white p-4 shadow-2xs">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#141c17]">
+                <Store className="size-4 text-[#16a34a]" />
+                <span>Connected Kirana Shop</span>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#64746b]">
+                  Shop App URL
+                </label>
+                <input
+                  value={shopBaseUrl}
+                  onChange={(e) => {
+                    setShopBaseUrl(e.target.value);
+                    localStorage.setItem("rb_shop_url", e.target.value);
+                  }}
+                  placeholder="https://retail-buddy.vercel.app"
+                  className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#64746b]">
+                  Shop Code
+                </label>
+                <input
+                  value={shopCode}
+                  onChange={(e) => {
+                    const v = e.target.value.toUpperCase();
+                    setShopCode(v);
+                    localStorage.setItem("rb_shop_code", v);
+                  }}
+                  placeholder="DEFAULT"
+                  className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void loadShop();
+                  showToast("Connected & refreshed shop catalog!");
+                }}
+                className="h-10 w-full rounded-xl bg-[#16a34a] text-xs font-extrabold text-white"
+              >
+                Save &amp; Sync Store
+              </button>
+            </div>
+          </section>
+        ) : null}
+      </main>
+
+      {/* Bottom 4-Tab Bar */}
+      <nav
+        aria-label="Customer navigation"
+        className="fixed inset-x-0 bottom-0 z-40 mx-auto max-w-md border-t border-[#e5ece8] bg-white/95 px-4 py-2 backdrop-blur-md"
+        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+      >
+        <div className="grid grid-cols-4 text-center text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setTab("home")}
+            className={`flex flex-col items-center gap-0.5 ${
+              tab === "home" ? "text-[#16a34a]" : "text-[#64746b]"
+            }`}
+          >
+            <Home className="size-5" />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("orders")}
+            className={`flex flex-col items-center gap-0.5 ${
+              tab === "orders" ? "text-[#16a34a]" : "text-[#64746b]"
+            }`}
+          >
+            <ShoppingBag className="size-5" />
+            <span>Orders</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("cart")}
+            className={`relative flex flex-col items-center gap-0.5 ${
+              tab === "cart" ? "text-[#16a34a]" : "text-[#64746b]"
+            }`}
+          >
+            <span className="relative">
+              <ShoppingCart className="size-5" />
+              {cartCount > 0 ? (
+                <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold text-white">
+                  {cartCount}
+                </span>
+              ) : null}
+            </span>
+            <span>Cart</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("account")}
+            className={`flex flex-col items-center gap-0.5 ${
+              tab === "account" ? "text-[#16a34a]" : "text-[#64746b]"
+            }`}
+          >
+            <UserRound className="size-5" />
+            <span>Account</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}

@@ -35,6 +35,8 @@ import { Route as BillsSaleIdRouteImport } from './routes/bills.$saleId'
 import { Route as PayTokenRouteImport } from './routes/pay.$token'
 import { Route as StaffIndexRouteImport } from './routes/staff.index'
 import { Route as StaffStaffIdRouteImport } from './routes/staff.$staffId'
+import { Route as ApiPublicOrdersRouteImport } from './routes/api/public/orders'
+import { Route as ApiPublicShopRouteImport } from './routes/api/public/shop'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -166,6 +168,16 @@ const StaffStaffIdRoute = StaffStaffIdRouteImport.update({
   path: '/$staffId',
   getParentRoute: () => StaffRoute,
 } as any)
+const ApiPublicOrdersRoute = ApiPublicOrdersRouteImport.update({
+  id: '/api/public/orders',
+  path: '/api/public/orders',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicShopRoute = ApiPublicShopRouteImport.update({
+  id: '/api/public/shop',
+  path: '/api/public/shop',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -194,6 +206,8 @@ export interface FileRoutesByFullPath {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/bills/': typeof BillsIndexRoute
   '/staff/': typeof StaffIndexRoute
+  '/api/public/orders': typeof ApiPublicOrdersRoute
+  '/api/public/shop': typeof ApiPublicShopRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -220,6 +234,8 @@ export interface FileRoutesByTo {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/bills': typeof BillsIndexRoute
   '/staff': typeof StaffIndexRoute
+  '/api/public/orders': typeof ApiPublicOrdersRoute
+  '/api/public/shop': typeof ApiPublicShopRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -249,6 +265,8 @@ export interface FileRoutesById {
   '/staff/$staffId': typeof StaffStaffIdRoute
   '/bills/': typeof BillsIndexRoute
   '/staff/': typeof StaffIndexRoute
+  '/api/public/orders': typeof ApiPublicOrdersRoute
+  '/api/public/shop': typeof ApiPublicShopRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -279,6 +297,8 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/bills/'
     | '/staff/'
+    | '/api/public/orders'
+    | '/api/public/shop'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -305,6 +325,8 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/bills'
     | '/staff'
+    | '/api/public/orders'
+    | '/api/public/shop'
   id:
     | '__root__'
     | '/'
@@ -333,6 +355,8 @@ export interface FileRouteTypes {
     | '/staff/$staffId'
     | '/bills/'
     | '/staff/'
+    | '/api/public/orders'
+    | '/api/public/shop'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -358,6 +382,8 @@ export interface RootRouteChildren {
   ToolsRoute: typeof ToolsRoute
   WhatsappRoute: typeof WhatsappRoute
   PayTokenRoute: typeof PayTokenRoute
+  ApiPublicOrdersRoute: typeof ApiPublicOrdersRoute
+  ApiPublicShopRoute: typeof ApiPublicShopRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -544,6 +570,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StaffStaffIdRouteImport
       parentRoute: typeof StaffRoute
     }
+    '/api/public/orders': {
+      id: '/api/public/orders'
+      path: '/api/public/orders'
+      fullPath: '/api/public/orders'
+      preLoaderRoute: typeof ApiPublicOrdersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/shop': {
+      id: '/api/public/shop'
+      path: '/api/public/shop'
+      fullPath: '/api/public/shop'
+      preLoaderRoute: typeof ApiPublicShopRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -594,6 +634,8 @@ const rootRouteChildren: RootRouteChildren = {
   ToolsRoute: ToolsRoute,
   WhatsappRoute: WhatsappRoute,
   PayTokenRoute: PayTokenRoute,
+  ApiPublicOrdersRoute: ApiPublicOrdersRoute,
+  ApiPublicShopRoute: ApiPublicShopRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
