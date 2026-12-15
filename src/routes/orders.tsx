@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Cloud, RefreshCw, UploadCloud } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Cloud,
+  PackageCheck,
+  RefreshCw,
+  Truck,
+  UploadCloud,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { PageGuide } from "@/components/page-guide";
@@ -11,6 +20,7 @@ import { useStockStore } from "@/lib/store";
 import { formatINR } from "@/lib/utils";
 import { useT } from "@/lib/i18n-context";
 import { encodeOrder } from "@/lib/shop-order";
+import type { ShopOrderStatus } from "@/lib/types";
 import {
   fetchOrdersSupabase,
   getSupabaseConfig,
@@ -273,65 +283,170 @@ function OrdersPage() {
           </p>
         ) : (
           <ul className="space-y-2">
-            {orders.map((o) => (
-              <li key={o.id}>
-                <Card className="border-0">
-                  <CardContent className="space-y-2 py-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-fg">{o.customerName}</p>
-                        <p className="text-xs text-muted">
-                          {o.customerPhone || "—"} · {o.fulfillment} · {o.status}
+            {orders.map((o) => {
+              const badge = deliveryStatusMeta(o.status);
+              const isActive =
+                o.status !== "billed" &&
+                o.status !== "cancelled" &&
+                o.status !== "delivered";
+
+              const updateDeliveryStatus = (next: ShopOrderStatus, label: string) => {
+                setStatus(o.id, next);
+                void syncRemoteStatus(o.note, next);
+                toast.success(`${o.customerName}: ${label}`);
+              };
+
+              return (
+                <li key={o.id}>
+                  <Card className="border-0">
+                    <CardContent className="space-y-3 py-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate font-bold text-fg">{o.customerName}</p>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${badge.pill}`}
+                            >
+                              {badge.label}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-muted">
+                            {o.customerPhone || "—"} ·{" "}
+                            <span className="capitalize">{o.fulfillment}</span>
+                          </p>
+                        </div>
+                        <p className="tabular text-base font-extrabold text-fg">
+                          {formatINR(o.total)}
                         </p>
                       </div>
-                      <p className="tabular font-semibold">{formatINR(o.total)}</p>
-                    </div>
-                    <ul className="text-xs text-muted">
-                      {o.lines.map((l) => (
-                        <li key={l.productCode}>
-                          {l.productName} × {l.quantity}
-                        </li>
-                      ))}
-                    </ul>
-                    {o.status !== "billed" && o.status !== "cancelled" ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            const res = bill(o.id);
-                            if (!res.ok) toast.error(res.error);
-                            else {
-                              toast.success(res.billNo);
-                              void syncRemoteStatus(o.note, "billed");
-                            }
-                          }}
-                        >
-                          {t("ord.bill")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={() => {
-                            setStatus(o.id, "cancelled");
-                            void syncRemoteStatus(o.note, "cancelled");
-                          }}
-                        >
-                          {t("common.cancel")}
-                        </Button>
-                      </div>
-                    ) : o.saleId ? (
-                      <Link to="/bills/$saleId" params={{ saleId: o.saleId }}>
-                        <Button variant="outline" className="w-full">
-                          {t("bills.openPrint")}
-                        </Button>
-                      </Link>
-                    ) : null}
-                  </CardContent>
-                </Card>
-              </li>
-            ))}
+
+                      {o.status === "late" ? (
+                        <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                          <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+                          <span>Marked as Running Late — customer sees delay alert.</span>
+                        </div>
+                      ) : null}
+
+                      <ul className="space-y-0.5 rounded-xl bg-elevated px-3 py-2 text-xs text-muted">
+                        {o.lines.map((l) => (
+                          <li key={l.productCode} className="flex justify-between">
+                            <span>
+                              {l.productName} × {l.quantity}
+                            </span>
+                            <span className="font-semibold text-fg">
+                              {formatINR(l.quantity * l.unitPrice)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+
+                      {isActive ? (
+                        <div className="space-y-2">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                            Update Live Delivery Status
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(
+                              [
+                                { id: "accepted", label: "Confirmed", icon: CheckCircle2 },
+                                { id: "packing", label: "Packing", icon: Clock },
+                                { id: "ready", label: "Items Ready", icon: PackageCheck },
+                                { id: "out_for_delivery", label: "Out for Delivery", icon: Truck },
+                                { id: "late", label: "Running Late", icon: AlertTriangle },
+                                { id: "delivered", label: "Delivered", icon: CheckCircle2 },
+                              ] as const
+                            ).map((step) => {
+                              const Icon = step.icon;
+                              const active = o.status === step.id;
+                              const isLateBtn = step.id === "late";
+                              return (
+                                <button
+                                  key={step.id}
+                                  type="button"
+                                  onClick={() => updateDeliveryStatus(step.id, step.label)}
+                                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                                    active
+                                      ? isLateBtn
+                                        ? "bg-amber-500 text-white"
+                                        : "bg-primary text-primary-fg"
+                                      : isLateBtn
+                                        ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/50 dark:text-amber-200"
+                                        : "bg-elevated text-fg hover:bg-muted-surface"
+                                  }`}
+                                >
+                                  <Icon className="size-3" />
+                                  <span>{step.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {o.status !== "billed" && o.status !== "cancelled" ? (
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              const res = bill(o.id);
+                              if (!res.ok) toast.error(res.error);
+                              else {
+                                toast.success(res.billNo);
+                                void syncRemoteStatus(o.note, "billed");
+                              }
+                            }}
+                          >
+                            {t("ord.bill")}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            onClick={() => {
+                              setStatus(o.id, "cancelled");
+                              void syncRemoteStatus(o.note, "cancelled");
+                            }}
+                          >
+                            {t("common.cancel")}
+                          </Button>
+                        </div>
+                      ) : o.saleId ? (
+                        <Link to="/bills/$saleId" params={{ saleId: o.saleId }}>
+                          <Button variant="outline" className="w-full">
+                            {t("bills.openPrint")}
+                          </Button>
+                        </Link>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
     </AppShell>
   );
+}
+
+function deliveryStatusMeta(status: ShopOrderStatus): { label: string; pill: string } {
+  switch (status) {
+    case "new":
+      return { label: "New Order", pill: "bg-sky-100 text-sky-800" };
+    case "accepted":
+      return { label: "Confirmed", pill: "bg-emerald-100 text-emerald-800" };
+    case "packing":
+      return { label: "Packing", pill: "bg-indigo-100 text-indigo-800" };
+    case "ready":
+      return { label: "Items Ready", pill: "bg-green-600 text-white" };
+    case "out_for_delivery":
+      return { label: "Out for Delivery", pill: "bg-blue-600 text-white" };
+    case "late":
+      return { label: "Running Late", pill: "bg-amber-500 text-white" };
+    case "delivered":
+    case "billed":
+      return { label: "Delivered", pill: "bg-emerald-600 text-white" };
+    case "cancelled":
+      return { label: "Cancelled", pill: "bg-rose-100 text-rose-700" };
+    default:
+      return { label: status, pill: "bg-elevated text-muted" };
+  }
 }

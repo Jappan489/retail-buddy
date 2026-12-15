@@ -437,7 +437,16 @@ export interface ShopCard {
   showOutOfStock: boolean;
 }
 
-export type ShopOrderStatus = "new" | "accepted" | "billed" | "cancelled";
+export type ShopOrderStatus =
+  | "new"
+  | "accepted"
+  | "packing"
+  | "ready"
+  | "out_for_delivery"
+  | "late"
+  | "delivered"
+  | "billed"
+  | "cancelled";
 
 export interface ShopOrderLine {
   productCode: string;

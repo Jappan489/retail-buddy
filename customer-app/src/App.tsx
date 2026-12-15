@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
   Clock,
   Home,
   MapPin,
   Minus,
-  Package,
+  PackageCheck,
   Phone,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Store,
+  Truck,
   UserRound,
 } from "lucide-react";
 import {
@@ -237,8 +239,21 @@ export function App() {
   }, [loadShop]);
 
   useEffect(() => {
-    if (tab === "orders") void loadOrders();
-  }, [tab, loadOrders]);
+    void loadOrders();
+    const id = setInterval(() => void loadOrders(), 8000);
+    return () => clearInterval(id);
+  }, [loadOrders]);
+
+  const activeOrder = useMemo(
+    () =>
+      orders.find(
+        (o) =>
+          o.status !== "delivered" &&
+          o.status !== "billed" &&
+          o.status !== "cancelled",
+      ) ?? null,
+    [orders],
+  );
 
   const catalog = useMemo(() => {
     let list = products.filter((p) => p.quantity > 0);
@@ -521,6 +536,43 @@ export function App() {
               <span className="text-4xl">🧺</span>
             </div>
 
+            {activeOrder ? (
+              <button
+                type="button"
+                onClick={() => setTab("orders")}
+                className={`flex w-full items-center justify-between gap-3 rounded-2xl p-3.5 text-left shadow-sm transition-transform active:scale-[0.99] ${
+                  activeOrder.status === "late"
+                    ? "bg-amber-500 text-white"
+                    : "bg-[#141c17] text-white"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                    {activeOrder.status === "late" ? (
+                      <AlertTriangle className="size-4" />
+                    ) : activeOrder.status === "ready" ? (
+                      <PackageCheck className="size-4" />
+                    ) : activeOrder.status === "out_for_delivery" ? (
+                      <Truck className="size-4" />
+                    ) : (
+                      <Clock className="size-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-extrabold">
+                      {getTrackerInfo(activeOrder.status, activeOrder.fulfillment, shop.name).title}
+                    </p>
+                    <p className="truncate text-[11px] text-white/80">
+                      {getTrackerInfo(activeOrder.status, activeOrder.fulfillment, shop.name).sub}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-extrabold">
+                  {getTrackerInfo(activeOrder.status, activeOrder.fulfillment, shop.name).eta}
+                </span>
+              </button>
+            ) : null}
+
             {/* Catalog */}
             <section id="catalog" className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -753,43 +805,113 @@ export function App() {
                 No orders yet. Place your first order from Home!
               </div>
             ) : (
-              <ul className="space-y-2.5">
-                {orders.map((o) => (
-                  <li key={o.id} className="rounded-2xl bg-white p-3.5 shadow-2xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF7EE] text-[#16a34a]">
-                          <Package className="size-4" />
+              <ul className="space-y-3">
+                {orders.map((o) => {
+                  const info = getTrackerInfo(o.status, o.fulfillment, shop.name);
+                  const steps =
+                    o.fulfillment === "pickup"
+                      ? ["Placed", "Packing", "Items Ready", "Picked Up"]
+                      : ["Placed", "Packing", "Items Ready", "On the Way"];
+                  return (
+                    <li
+                      key={o.id}
+                      className="overflow-hidden rounded-3xl bg-white shadow-2xs ring-1 ring-[#e5ece8]"
+                    >
+                      {/* Blinkit / Zomato Top Status Header */}
+                      <div
+                        className={`flex items-center justify-between gap-2 px-4 py-3 ${
+                          info.isLate
+                            ? "bg-amber-500 text-white"
+                            : info.isCancelled
+                              ? "bg-rose-600 text-white"
+                              : info.step === 4
+                                ? "bg-[#16a34a] text-white"
+                                : "bg-[#141c17] text-white"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {info.step < 4 && !info.isCancelled ? (
+                              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                            ) : null}
+                            <p className="truncate text-sm font-extrabold">{info.title}</p>
+                          </div>
+                          <p className="truncate text-[11px] text-white/80">{info.sub}</p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-white/20 px-2.5 py-1 text-[11px] font-extrabold">
+                          {info.eta}
                         </span>
-                        <div>
-                          <p className="text-xs font-extrabold text-[#141c17]">{o.id}</p>
-                          <p className="text-[11px] text-[#64746b] capitalize">
+                      </div>
+
+                      <div className="space-y-3 p-4">
+                        {/* 4-Step Visual Progress Bar */}
+                        {!info.isCancelled ? (
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {steps.map((label, idx) => {
+                              const stepNum = idx + 1;
+                              const done = info.step >= stepNum;
+                              const current = info.step === stepNum && info.step < 4;
+                              return (
+                                <div key={label} className="space-y-1 text-center">
+                                  <div
+                                    className={`h-1.5 w-full rounded-full transition-colors ${
+                                      done
+                                        ? info.isLate
+                                          ? "bg-amber-500"
+                                          : "bg-[#16a34a]"
+                                        : "bg-[#e5ece8]"
+                                    } ${current ? "animate-pulse" : ""}`}
+                                  />
+                                  <p
+                                    className={`truncate text-[10px] font-bold ${
+                                      done ? "text-[#141c17]" : "text-[#94a39b]"
+                                    }`}
+                                  >
+                                    {label}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+
+                        {info.isLate ? (
+                          <div className="flex items-center gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                            <AlertTriangle className="size-4 shrink-0 text-amber-600" />
+                            <span>
+                              Sorry for the delay! Your order is marked priority and will reach you soon.
+                            </span>
+                          </div>
+                        ) : null}
+
+                        <div className="flex items-center justify-between text-[11px] text-[#64746b]">
+                          <span className="font-bold text-[#141c17]">{o.id}</span>
+                          <span className="capitalize">
                             {o.fulfillment} · {new Date(o.createdAt).toLocaleDateString("en-IN")}
-                          </p>
+                          </span>
+                        </div>
+
+                        <ul className="space-y-0.5 border-t border-[#e5ece8] pt-2 text-xs text-[#64746b]">
+                          {o.lines.map((l) => (
+                            <li key={l.productCode} className="flex justify-between">
+                              <span>
+                                {l.productName} × {l.quantity}
+                              </span>
+                              <span className="font-semibold text-[#141c17]">
+                                {formatINR(l.quantity * l.unitPrice)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+
+                        <div className="flex justify-between border-t border-[#e5ece8] pt-2 text-xs font-extrabold text-[#141c17]">
+                          <span>Total</span>
+                          <span>{formatINR(o.total)}</span>
                         </div>
                       </div>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ${statusPill(o.status)}`}
-                      >
-                        {o.status}
-                      </span>
-                    </div>
-                    <ul className="mt-2 space-y-0.5 border-t border-[#e5ece8] pt-2 text-xs text-[#64746b]">
-                      {o.lines.map((l) => (
-                        <li key={l.productCode} className="flex justify-between">
-                          <span>
-                            {l.productName} × {l.quantity}
-                          </span>
-                          <span>{formatINR(l.quantity * l.unitPrice)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="mt-2 flex justify-between border-t border-[#e5ece8] pt-2 text-xs font-extrabold text-[#141c17]">
-                      <span>Total</span>
-                      <span>{formatINR(o.total)}</span>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
@@ -928,4 +1050,100 @@ export function App() {
       </nav>
     </div>
   );
+}
+
+function getTrackerInfo(
+  status: string,
+  fulfillment: "pickup" | "delivery",
+  shopName: string,
+): {
+  title: string;
+  sub: string;
+  eta: string;
+  step: number;
+  isLate: boolean;
+  isCancelled: boolean;
+} {
+  const s = status.toLowerCase();
+  if (s === "cancelled") {
+    return {
+      title: "Order Cancelled",
+      sub: `Cancelled by ${shopName}`,
+      eta: "Cancelled",
+      step: 0,
+      isLate: false,
+      isCancelled: true,
+    };
+  }
+  if (s === "delivered" || s === "billed") {
+    return {
+      title: fulfillment === "pickup" ? "Order Picked Up" : "Order Delivered!",
+      sub: `Thanks for shopping with ${shopName}`,
+      eta: "Delivered",
+      step: 4,
+      isLate: false,
+      isCancelled: false,
+    };
+  }
+  if (s === "late") {
+    return {
+      title: "Running a little late",
+      sub: `${shopName} is rushing your order`,
+      eta: "Delayed",
+      step: 3,
+      isLate: true,
+      isCancelled: false,
+    };
+  }
+  if (s === "out_for_delivery") {
+    return {
+      title: "Out for Delivery",
+      sub: `Rider is on the way from ${shopName}`,
+      eta: "~5-8 mins",
+      step: 4,
+      isLate: false,
+      isCancelled: false,
+    };
+  }
+  if (s === "ready") {
+    return {
+      title: "Items Ready!",
+      sub:
+        fulfillment === "pickup"
+          ? `Packed & ready for pickup at ${shopName}`
+          : "Packed & waiting for rider pickup",
+      eta: fulfillment === "pickup" ? "Ready Now" : "~8-10 mins",
+      step: 3,
+      isLate: false,
+      isCancelled: false,
+    };
+  }
+  if (s === "packing") {
+    return {
+      title: "Packing your groceries",
+      sub: `${shopName} is hand-picking your items`,
+      eta: "~10-12 mins",
+      step: 2,
+      isLate: false,
+      isCancelled: false,
+    };
+  }
+  if (s === "accepted") {
+    return {
+      title: "Order Confirmed",
+      sub: `${shopName} accepted your order`,
+      eta: "~12-15 mins",
+      step: 2,
+      isLate: false,
+      isCancelled: false,
+    };
+  }
+  return {
+    title: "Order Placed",
+    sub: `Waiting for ${shopName} to confirm`,
+    eta: "~15-20 mins",
+    step: 1,
+    isLate: false,
+    isCancelled: false,
+  };
 }
