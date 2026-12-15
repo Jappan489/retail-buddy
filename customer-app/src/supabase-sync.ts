@@ -146,6 +146,7 @@ export async function fetchCustomerOrdersSupabase(
     id: string;
     customer_name: string;
     customer_phone: string;
+    note: string;
     fulfillment: string;
     lines_json: string;
     total: number;
@@ -168,6 +169,7 @@ export async function fetchCustomerOrdersSupabase(
       id: r.id,
       customerName: r.customer_name,
       customerPhone: r.customer_phone,
+      note: r.note,
       fulfillment: (r.fulfillment === "delivery" ? "delivery" : "pickup") as
         | "pickup"
         | "delivery",

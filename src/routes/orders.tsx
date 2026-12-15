@@ -327,6 +327,12 @@ function OrdersPage() {
                         </div>
                       ) : null}
 
+                      {o.note?.replace(/^\[ORD-[A-Z0-9]+\]\s*/i, "").trim() ? (
+                        <div className="rounded-xl bg-primary-dim/50 px-3 py-2 text-xs font-medium text-fg">
+                          {o.note.replace(/^\[ORD-[A-Z0-9]+\]\s*/i, "").trim()}
+                        </div>
+                      ) : null}
+
                       <ul className="space-y-0.5 rounded-xl bg-elevated px-3 py-2 text-xs text-muted">
                         {o.lines.map((l) => (
                           <li key={l.productCode} className="flex justify-between">

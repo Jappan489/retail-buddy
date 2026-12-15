@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bell,
+  Calendar,
   CheckCircle2,
   Clock,
   Home,
@@ -58,6 +59,7 @@ type CustomerOrder = {
   id: string;
   customerName: string;
   customerPhone: string;
+  note?: string;
   fulfillment: "pickup" | "delivery";
   lines: Array<{
     productCode: string;
@@ -158,6 +160,27 @@ export function App() {
   const [address, setAddress] = useState(
     () => localStorage.getItem("rb_cust_addr") || "",
   );
+  const [addressTag, setAddressTag] = useState<"Home" | "Work" | "Other">("Home");
+  const [savedAddresses, setSavedAddresses] = useState<
+    Array<{ tag: "Home" | "Work" | "Other"; text: string }>
+  >(() => {
+    try {
+      return JSON.parse(localStorage.getItem("rb_saved_addrs") || "[]") as Array<{
+        tag: "Home" | "Work" | "Other";
+        text: string;
+      }>;
+    } catch {
+      return [];
+    }
+  });
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const tomorrowIso = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [deliveryTiming, setDeliveryTiming] = useState<"instant" | "scheduled">(
+    "instant",
+  );
+  const [deliveryDate, setDeliveryDate] = useState(todayIso);
+  const [deliverySlot, setDeliverySlot] = useState("10 AM – 1 PM");
+  const [customTime, setCustomTime] = useState("18:00");
   const [note, setNote] = useState("");
   const [fulfill, setFulfill] = useState<"pickup" | "delivery">("delivery");
   const [placing, setPlacing] = useState(false);
@@ -339,12 +362,41 @@ export function App() {
       showToast("Please enter a valid 10-digit phone number");
       return;
     }
+    if (fulfill === "delivery" && !address.trim()) {
+      showToast("Please enter or select a delivery address");
+      return;
+    }
     localStorage.setItem("rb_cust_name", name.trim());
     localStorage.setItem("rb_cust_phone", phone.trim());
     localStorage.setItem("rb_cust_addr", address.trim());
 
+    if (fulfill === "delivery" && address.trim()) {
+      setSavedAddresses((prev) => {
+        const next = [
+          { tag: addressTag, text: address.trim() },
+          ...prev.filter((a) => a.tag !== addressTag),
+        ].slice(0, 3);
+        localStorage.setItem("rb_saved_addrs", JSON.stringify(next));
+        return next;
+      });
+    }
+
     setPlacing(true);
-    const fullNote = [address.trim(), note.trim()].filter(Boolean).join(" · ");
+    const scheduleLabel =
+      deliveryTiming === "instant"
+        ? "Instant (~15-20 mins)"
+        : `${deliveryDate === todayIso ? "Today" : deliveryDate === tomorrowIso ? "Tomorrow" : deliveryDate} · ${
+            deliverySlot === "Custom" ? customTime : deliverySlot
+          }`;
+    const fullNote = [
+      fulfill === "delivery" && address.trim()
+        ? `📍 ${addressTag}: ${address.trim()}`
+        : "",
+      `🕒 ${fulfill === "delivery" ? "Delivery" : "Pickup"}: ${scheduleLabel}`,
+      note.trim(),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     const orderLines = cart.map((c) => ({
       productCode: c.code,
       productName: c.name,
@@ -392,6 +444,7 @@ export function App() {
         id: orderId,
         customerName: name.trim(),
         customerPhone: phone.trim(),
+        note: fullNote,
         fulfillment: fulfill,
         lines: orderLines,
         total: cartTotal,
@@ -783,13 +836,166 @@ export function App() {
                     className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
                   />
                   {fulfill === "delivery" ? (
-                    <input
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Delivery Address / Flat No."
-                      className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
-                    />
+                    <div className="space-y-2 rounded-2xl bg-[#f4f7f5] p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#141c17]">
+                          <MapPin className="size-3.5 text-[#16a34a]" />
+                          Delivery Address
+                        </span>
+                        <div className="flex gap-1">
+                          {(["Home", "Work", "Other"] as const).map((tag) => {
+                            const saved = savedAddresses.find((a) => a.tag === tag);
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => {
+                                  setAddressTag(tag);
+                                  if (saved) setAddress(saved.text);
+                                }}
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                  addressTag === tag
+                                    ? "bg-[#16a34a] text-white"
+                                    : "bg-white text-[#64746b]"
+                                }`}
+                              >
+                                {tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      {savedAddresses.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {savedAddresses.map((a) => (
+                            <button
+                              key={a.tag}
+                              type="button"
+                              onClick={() => {
+                                setAddressTag(a.tag);
+                                setAddress(a.text);
+                              }}
+                              className={`max-w-full truncate rounded-xl border px-2.5 py-1 text-[11px] font-semibold ${
+                                address.trim() === a.text
+                                  ? "border-[#16a34a] bg-[#EAF7EE] text-[#15803D]"
+                                  : "border-[#e5ece8] bg-white text-[#64746b]"
+                              }`}
+                            >
+                              {a.tag}: {a.text}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      <textarea
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        rows={2}
+                        placeholder="House / Flat No., Street, Landmark *"
+                        className="w-full rounded-xl border border-[#e5ece8] bg-white px-3 py-2 text-sm outline-none focus:border-[#16a34a]"
+                      />
+                    </div>
                   ) : null}
+
+                  {/* Date & Time Slot Options */}
+                  <div className="space-y-2 rounded-2xl bg-[#f4f7f5] p-3">
+                    <span className="flex items-center gap-1.5 text-xs font-extrabold text-[#141c17]">
+                      <Calendar className="size-3.5 text-[#16a34a]" />
+                      {fulfill === "delivery" ? "Delivery Date & Time" : "Pickup Date & Time"}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryTiming("instant")}
+                        className={`h-8 flex-1 rounded-full text-[11px] font-bold ${
+                          deliveryTiming === "instant"
+                            ? "bg-[#16a34a] text-white"
+                            : "bg-white text-[#64746b]"
+                        }`}
+                      >
+                        Instant (~15m)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeliveryTiming("scheduled")}
+                        className={`h-8 flex-1 rounded-full text-[11px] font-bold ${
+                          deliveryTiming === "scheduled"
+                            ? "bg-[#16a34a] text-white"
+                            : "bg-white text-[#64746b]"
+                        }`}
+                      >
+                        Schedule Date &amp; Time
+                      </button>
+                    </div>
+
+                    {deliveryTiming === "scheduled" ? (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryDate(todayIso)}
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                              deliveryDate === todayIso
+                                ? "bg-[#141c17] text-white"
+                                : "bg-white text-[#64746b]"
+                            }`}
+                          >
+                            Today
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryDate(tomorrowIso)}
+                            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                              deliveryDate === tomorrowIso
+                                ? "bg-[#141c17] text-white"
+                                : "bg-white text-[#64746b]"
+                            }`}
+                          >
+                            Tomorrow
+                          </button>
+                          <input
+                            type="date"
+                            min={todayIso}
+                            value={deliveryDate}
+                            onChange={(e) => setDeliveryDate(e.target.value)}
+                            className="h-8 flex-1 rounded-xl border border-[#e5ece8] bg-white px-2 text-xs font-semibold outline-none focus:border-[#16a34a]"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            "8 AM – 10 AM",
+                            "10 AM – 1 PM",
+                            "1 PM – 4 PM",
+                            "4 PM – 7 PM",
+                            "7 PM – 9:30 PM",
+                            "Custom",
+                          ].map((slot) => (
+                            <button
+                              key={slot}
+                              type="button"
+                              onClick={() => setDeliverySlot(slot)}
+                              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                                deliverySlot === slot
+                                  ? "bg-[#16a34a] text-white"
+                                  : "bg-white text-[#64746b]"
+                              }`}
+                            >
+                              {slot}
+                            </button>
+                          ))}
+                        </div>
+
+                        {deliverySlot === "Custom" ? (
+                          <input
+                            type="time"
+                            value={customTime}
+                            onChange={(e) => setCustomTime(e.target.value)}
+                            className="h-9 w-full rounded-xl border border-[#e5ece8] bg-white px-3 text-sm font-semibold outline-none focus:border-[#16a34a]"
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                   <input
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -968,6 +1174,12 @@ export function App() {
                             })}
                           </span>
                         </div>
+
+                        {o.note ? (
+                          <p className="rounded-xl bg-[#f4f7f5] px-2.5 py-1.5 text-[11px] font-medium text-[#141c17]">
+                            {o.note}
+                          </p>
+                        ) : null}
 
                         <ul className="space-y-0.5 border-t border-[#e5ece8] pt-2 text-xs text-[#64746b]">
                           {o.lines.map((l) => (
