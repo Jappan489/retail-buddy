@@ -379,7 +379,10 @@ export function App() {
   return (
     <div className="mx-auto flex min-h-svh max-w-md flex-col bg-[#f4f7f5] pb-24">
       {/* Top Location Header */}
-      <header className="sticky top-0 z-30 border-b border-[#e5ece8] bg-white/95 px-4 py-3 backdrop-blur-md">
+      <header
+        className="sticky top-0 z-30 border-b border-[#e5ece8] bg-white/95 px-4 pb-3 backdrop-blur-md"
+        style={{ paddingTop: "max(2rem, env(safe-area-inset-top))" }}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#EAF7EE] text-[#16A34A]">

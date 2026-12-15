@@ -28,6 +28,11 @@ import { useT } from "@/lib/i18n-context";
 import { useDockScroll } from "@/lib/use-dock-scroll";
 import { bindOnlineFlush, clearQueue } from "@/lib/offline-queue";
 import { isActivePath } from "@/lib/nav";
+import {
+  getSupabaseConfig,
+  hasSupabaseConfig,
+  publishCatalogSupabase,
+} from "@/lib/supabase-sync";
 
 export function AppShell({
   children,
@@ -72,7 +77,38 @@ export function AppShell({
   }, [submitSale, t]);
 
   const shop = useStockStore((s) => s.shop);
+  const shopCode = useStockStore((s) => s.shopCode);
+  const products = useStockStore((s) => s.products);
   const shopOrders = useStockStore((s) => s.shopOrders);
+
+  // Auto-publish shop catalog to Supabase so Customer APK always sees live stock
+  useEffect(() => {
+    const cfg = getSupabaseConfig();
+    if (!hasSupabaseConfig(cfg) || products.length === 0) return;
+    const timer = setTimeout(() => {
+      void publishCatalogSupabase(cfg, {
+        code: shopCode || "DEFAULT",
+        shop: {
+          name: shop.name,
+          tagline: shop.tagline,
+          address: shop.address,
+          city: shop.city,
+          phone: shop.phone,
+          whatsapp: shop.whatsapp,
+          hours: shop.hours,
+        },
+        products: products.map((p) => ({
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          unitPrice: p.unitPrice,
+          mrp: p.mrp,
+          quantity: p.quantity,
+        })),
+      }).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [shop, shopCode, products]);
   const pendingOrders = shopOrders.filter((o) => o.status === "new").length;
   const initial = (profile?.name || "?").trim().charAt(0).toUpperCase();
   const isHome = pathname === "/";
@@ -202,7 +238,10 @@ export function AppShell({
           aria-hidden
         />
 
-        <header className="z-30 shrink-0 border-b border-border/60 bg-surface/90 px-3 py-2 backdrop-blur-md no-print sm:px-5">
+        <header
+          className="z-30 shrink-0 border-b border-border/60 bg-surface/90 px-3 pb-2 backdrop-blur-md no-print sm:px-5"
+          style={{ paddingTop: "max(1.75rem, env(safe-area-inset-top))" }}
+        >
           <div className="flex items-center gap-2.5">
             {!isHome ? (
               <button
