@@ -31,6 +31,24 @@ jobs:
           VITE_AUTH_ENABLED: "false"
         run: npx vite build
 
+      - name: Ensure dist/client/index.html for Capacitor
+        run: |
+          if [ ! -f dist/client/index.html ]; then
+            if [ -f dist/client/_shell.html ]; then
+              cp dist/client/_shell.html dist/client/index.html
+            else
+              node --input-type=module -e '
+                import fs from "node:fs";
+                const mod = await import("./dist/server/server.js");
+                const handler = mod.default?.fetch || mod.fetch;
+                const res = await handler(new Request("http://localhost/"));
+                const html = await res.text();
+                fs.writeFileSync("dist/client/index.html", html);
+                console.log("Generated dist/client/index.html:", html.length, "bytes");
+              '
+            fi
+          fi
+
       - name: Sync Capacitor Android
         run: npx cap sync android
 
