@@ -16,6 +16,14 @@ import {
   Store,
   UserRound,
 } from "lucide-react";
+import {
+  fetchCustomerOrdersSupabase,
+  fetchShopSupabase,
+  getSupabaseConfig,
+  hasSupabaseConfig,
+  placeOrderSupabase,
+  saveSupabaseConfig,
+} from "./supabase-sync";
 
 type Product = {
   id: string;
@@ -121,6 +129,8 @@ export function App() {
   const [shopBaseUrl, setShopBaseUrl] = useState(
     () => localStorage.getItem("rb_shop_url") ?? DEFAULT_SHOP_API,
   );
+  const [supaUrl, setSupaUrl] = useState(() => getSupabaseConfig().url);
+  const [supaKey, setSupaKey] = useState(() => getSupabaseConfig().anonKey);
   const [shopCode, setShopCode] = useState(
     () => localStorage.getItem("rb_shop_code") || "DEFAULT",
   );
@@ -168,6 +178,15 @@ export function App() {
   const loadShop = useCallback(async () => {
     setLoadingShop(true);
     try {
+      const cfg = getSupabaseConfig();
+      if (hasSupabaseConfig(cfg)) {
+        const res = await fetchShopSupabase(cfg, shopCode);
+        if (res) {
+          setShop(res.shop);
+          setProducts(res.products);
+        }
+        return;
+      }
       const res = await fetch(
         `${apiBase}/api/public/shop?code=${encodeURIComponent(shopCode)}`,
       );
@@ -190,6 +209,15 @@ export function App() {
     const cleanPhone = phone.replace(/\D/g, "");
     if (cleanPhone.length < 10) return;
     try {
+      const cfg = getSupabaseConfig();
+      if (hasSupabaseConfig(cfg)) {
+        const list = await fetchCustomerOrdersSupabase(cfg, cleanPhone);
+        if (list.length > 0) {
+          setOrders(list);
+          localStorage.setItem("rb_cust_orders", JSON.stringify(list));
+        }
+        return;
+      }
       const res = await fetch(
         `${apiBase}/api/public/orders?phone=${encodeURIComponent(cleanPhone)}`,
       );
@@ -278,10 +306,10 @@ export function App() {
     }));
 
     try {
-      const res = await fetch(`${apiBase}/api/public/orders`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let orderId = `ORD-${Date.now()}`;
+      const cfg = getSupabaseConfig();
+      if (hasSupabaseConfig(cfg)) {
+        const out = await placeOrderSupabase(cfg, {
           shopCode,
           customerName: name.trim(),
           customerPhone: phone.trim(),
@@ -289,16 +317,32 @@ export function App() {
           fulfillment: fulfill,
           lines: orderLines,
           total: cartTotal,
-        }),
-      });
+        });
+        orderId = out.id;
+      } else {
+        const res = await fetch(`${apiBase}/api/public/orders`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            shopCode,
+            customerName: name.trim(),
+            customerPhone: phone.trim(),
+            note: fullNote,
+            fulfillment: fulfill,
+            lines: orderLines,
+            total: cartTotal,
+          }),
+        });
 
-      const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || "Failed to submit order");
+        const data = (await res.json()) as { ok?: boolean; id?: string; error?: string };
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Failed to submit order");
+        }
+        if (data.id) orderId = data.id;
       }
 
       const newOrder: CustomerOrder = {
-        id: data.id || `ORD-${Date.now()}`,
+        id: orderId,
         customerName: name.trim(),
         customerPhone: phone.trim(),
         fulfillment: fulfill,
@@ -758,15 +802,23 @@ export function App() {
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-[#64746b]">
-                  Shop App URL
+                  Supabase Project URL (recommended for APK)
                 </label>
                 <input
-                  value={shopBaseUrl}
-                  onChange={(e) => {
-                    setShopBaseUrl(e.target.value);
-                    localStorage.setItem("rb_shop_url", e.target.value);
-                  }}
-                  placeholder="https://retail-buddy.vercel.app"
+                  value={supaUrl}
+                  onChange={(e) => setSupaUrl(e.target.value)}
+                  placeholder="https://xxxxx.supabase.co"
+                  className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#64746b]">
+                  Supabase Anon Key
+                </label>
+                <input
+                  value={supaKey}
+                  onChange={(e) => setSupaKey(e.target.value)}
+                  placeholder="eyJhbGciOi..."
                   className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
                 />
               </div>
@@ -785,9 +837,24 @@ export function App() {
                   className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
                 />
               </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#64746b]">
+                  Fallback Shop Server URL (optional)
+                </label>
+                <input
+                  value={shopBaseUrl}
+                  onChange={(e) => {
+                    setShopBaseUrl(e.target.value);
+                    localStorage.setItem("rb_shop_url", e.target.value);
+                  }}
+                  placeholder="https://retail-buddy.vercel.app"
+                  className="h-10 w-full rounded-xl border border-[#e5ece8] px-3 text-sm outline-none focus:border-[#16a34a]"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => {
+                  saveSupabaseConfig(supaUrl, supaKey);
                   void loadShop();
                   showToast("Connected & refreshed shop catalog!");
                 }}

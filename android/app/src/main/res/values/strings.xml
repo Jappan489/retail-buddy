@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Retail Buddy</string>
+    <string name="title_activity_main">Retail Buddy</string>
+    <string name="package_name">com.retailbuddy.shop</string>
+    <string name="custom_url_scheme">com.retailbuddy.shop</string>
+</resources>

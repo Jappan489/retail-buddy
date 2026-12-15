@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { RefreshCw, UploadCloud } from "lucide-react";
+import { Cloud, RefreshCw, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { PageGuide } from "@/components/page-guide";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { useStockStore } from "@/lib/store";
 import { formatINR } from "@/lib/utils";
 import { useT } from "@/lib/i18n-context";
 import { encodeOrder } from "@/lib/shop-order";
+import {
+  fetchOrdersSupabase,
+  getSupabaseConfig,
+  hasSupabaseConfig,
+  publishCatalogSupabase,
+  saveSupabaseConfig,
+  updateOrderStatusSupabase,
+} from "@/lib/supabase-sync";
 
 export const Route = createFileRoute("/orders")({
   component: OrdersPage,
@@ -26,32 +35,42 @@ function OrdersPage() {
   const bill = useStockStore((s) => s.billShopOrder);
   const [raw, setRaw] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [showCloud, setShowCloud] = useState(() => !hasSupabaseConfig());
+  const [supaUrl, setSupaUrl] = useState(() => getSupabaseConfig().url);
+  const [supaKey, setSupaKey] = useState(() => getSupabaseConfig().anonKey);
 
   const publishCatalog = useCallback(async () => {
+    const payload = {
+      code: shopCode || "DEFAULT",
+      shop: {
+        name: shop.name,
+        tagline: shop.tagline,
+        address: shop.address,
+        city: shop.city,
+        phone: shop.phone,
+        whatsapp: shop.whatsapp,
+        hours: shop.hours,
+      },
+      products: products.map((p) => ({
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        unitPrice: p.unitPrice,
+        mrp: p.mrp,
+        quantity: p.quantity,
+      })),
+    };
     try {
+      const cfg = getSupabaseConfig();
+      if (hasSupabaseConfig(cfg)) {
+        await publishCatalogSupabase(cfg, payload);
+        toast.success("Catalog published to Supabase for Customer APK");
+        return;
+      }
       const res = await fetch("/api/public/shop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          code: shopCode || "DEFAULT",
-          shop: {
-            name: shop.name,
-            tagline: shop.tagline,
-            address: shop.address,
-            city: shop.city,
-            phone: shop.phone,
-            whatsapp: shop.whatsapp,
-            hours: shop.hours,
-          },
-          products: products.map((p) => ({
-            id: p.id,
-            code: p.code,
-            name: p.name,
-            unitPrice: p.unitPrice,
-            mrp: p.mrp,
-            quantity: p.quantity,
-          })),
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) toast.success("Catalog published to Customer App");
     } catch {
@@ -63,32 +82,39 @@ function OrdersPage() {
     async (silent = false) => {
       setSyncing(true);
       try {
-        const res = await fetch(
-          `/api/public/orders?code=${encodeURIComponent(shopCode || "DEFAULT")}`,
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          orders?: Array<{
-            id: string;
-            customerName: string;
-            customerPhone: string;
-            note: string;
-            fulfillment: "pickup" | "delivery";
-            lines: Array<{
-              productCode: string;
-              productName: string;
-              quantity: number;
-              unitPrice: number;
-            }>;
-            total: number;
-            status: string;
+        const cfg = getSupabaseConfig();
+        let remoteList: Array<{
+          id: string;
+          customerName: string;
+          customerPhone: string;
+          note: string;
+          fulfillment: "pickup" | "delivery";
+          lines: Array<{
+            productCode: string;
+            productName: string;
+            quantity: number;
+            unitPrice: number;
           }>;
-        };
+          total: number;
+          status: string;
+        }> = [];
+
+        if (hasSupabaseConfig(cfg)) {
+          remoteList = await fetchOrdersSupabase(cfg, shopCode || "DEFAULT");
+        } else {
+          const res = await fetch(
+            `/api/public/orders?code=${encodeURIComponent(shopCode || "DEFAULT")}`,
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as { orders?: typeof remoteList };
+          remoteList = data.orders ?? [];
+        }
+
         let added = 0;
         const existingNotes = new Set(
           useStockStore.getState().shopOrders.map((o) => `${o.customerName}|${o.total}|${o.lines.length}`),
         );
-        for (const remote of data.orders ?? []) {
+        for (const remote of remoteList) {
           if (remote.status === "cancelled" || remote.status === "billed") continue;
           const sig = `${remote.customerName}|${remote.total}|${remote.lines.length}`;
           if (existingNotes.has(sig)) continue;
@@ -133,6 +159,11 @@ function OrdersPage() {
     const m = note?.match(/\[(ORD-[A-Z0-9]+)\]/);
     if (!m?.[1]) return;
     try {
+      const cfg = getSupabaseConfig();
+      if (hasSupabaseConfig(cfg)) {
+        await updateOrderStatusSupabase(cfg, m[1], status);
+        return;
+      }
       await fetch("/api/public/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -158,7 +189,7 @@ function OrdersPage() {
       <div className="space-y-3.5 fade-in">
         <PageGuide text={t("guide.orders")} />
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <Button
             variant="secondary"
             className="gap-1.5"
@@ -166,7 +197,7 @@ function OrdersPage() {
             disabled={syncing}
           >
             <RefreshCw className={`size-4 ${syncing ? "animate-spin" : ""}`} />
-            Sync Live Orders
+            Sync Orders
           </Button>
           <Button
             variant="outline"
@@ -174,9 +205,52 @@ function OrdersPage() {
             onClick={() => void publishCatalog()}
           >
             <UploadCloud className="size-4" />
-            Publish Catalog
+            Publish
+          </Button>
+          <Button
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setShowCloud((v) => !v)}
+          >
+            <Cloud className="size-4" />
+            Cloud
           </Button>
         </div>
+
+        {showCloud ? (
+          <Card className="border-primary/25 bg-primary-dim/30">
+            <CardContent className="space-y-2.5 py-4">
+              <p className="text-xs font-bold text-fg">
+                Supabase Cloud Sync (connects Shop APK ↔ Customer APK)
+              </p>
+              <Input
+                value={supaUrl}
+                onChange={(e) => setSupaUrl(e.target.value)}
+                placeholder="https://xxxxx.supabase.co"
+              />
+              <Input
+                value={supaKey}
+                onChange={(e) => setSupaKey(e.target.value)}
+                placeholder="Supabase Anon Public Key"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-muted">
+                  Shop Code: <strong className="text-fg">{shopCode || "DEFAULT"}</strong>
+                </span>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    saveSupabaseConfig(supaUrl, supaKey);
+                    setShowCloud(false);
+                    toast.success("Supabase connected! Tap Publish & Sync Orders.");
+                  }}
+                >
+                  Save Cloud Keys
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
         <Card className="border-0">
           <CardContent className="space-y-2 py-4">
             <p className="text-sm text-muted">{t("ord.pasteHint")}</p>
