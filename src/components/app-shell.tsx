@@ -29,10 +29,13 @@ import { useDockScroll } from "@/lib/use-dock-scroll";
 import { bindOnlineFlush, clearQueue } from "@/lib/offline-queue";
 import { isActivePath } from "@/lib/nav";
 import {
+  fetchOrdersSupabase,
   getSupabaseConfig,
   hasSupabaseConfig,
   publishCatalogSupabase,
 } from "@/lib/supabase-sync";
+import { encodeOrder } from "@/lib/shop-order";
+import { bindAudioUnlock, playOrderAlertSound } from "@/lib/sound";
 
 export function AppShell({
   children,
@@ -58,6 +61,7 @@ export function AppShell({
   const mainRef = useRef<HTMLElement>(null);
   const { dockHidden, keyboardOpen } = useDockScroll(mainRef);
   const submitSale = useStockStore((s) => s.submitSale);
+  const importShopOrder = useStockStore((s) => s.importShopOrder);
 
   useEffect(() => {
     return bindOnlineFlush((items) => {
@@ -81,7 +85,79 @@ export function AppShell({
   const products = useStockStore((s) => s.products);
   const shopOrders = useStockStore((s) => s.shopOrders);
 
-  // Auto-publish shop catalog to Supabase so Customer APK always sees live stock
+  // Unlock WebAudio on first tap & poll Supabase globally for new customer orders
+  useEffect(() => {
+    const unbindAudio = bindAudioUnlock();
+    const cfg = getSupabaseConfig();
+    if (!hasSupabaseConfig(cfg)) return unbindAudio;
+
+    let initialRun = true;
+    const pollOrders = async () => {
+      try {
+        const remoteList = await fetchOrdersSupabase(cfg, shopCode || "DEFAULT");
+        const existingNotes = useStockStore
+          .getState()
+          .shopOrders.map((o) => `${o.note || ""}||${o.customerName}|${o.total}`);
+
+        let addedCount = 0;
+        let lastCustomer = "";
+        let lastTotal = 0;
+
+        for (const remote of remoteList) {
+          if (remote.status === "cancelled" || remote.status === "billed") continue;
+          const already = existingNotes.some(
+            (sig) =>
+              sig.includes(`[${remote.id}]`) ||
+              sig.endsWith(`||${remote.customerName}|${remote.total}`),
+          );
+          if (already) continue;
+
+          const token = encodeOrder({
+            v: 1,
+            name: remote.customerName,
+            phone: remote.customerPhone,
+            note: `[${remote.id}] ${remote.note}`.trim(),
+            fulfill: remote.fulfillment,
+            lines: remote.lines,
+            total: remote.total,
+          });
+          const imported = importShopOrder(token);
+          if (imported.ok) {
+            addedCount += 1;
+            lastCustomer = remote.customerName;
+            lastTotal = remote.total;
+          }
+        }
+
+        if (addedCount > 0) {
+          playOrderAlertSound();
+          toast.success(
+            addedCount === 1
+              ? `New order from ${lastCustomer} (₹${Math.round(lastTotal)})`
+              : `${addedCount} new customer orders received!`,
+            {
+              duration: 6000,
+              action: {
+                label: "View",
+                onClick: () => void navigate({ to: "/orders" }),
+              },
+            },
+          );
+        } else if (initialRun) {
+          initialRun = false;
+        }
+      } catch {
+        /* ignore transient network errors */
+      }
+    };
+
+    void pollOrders();
+    const timer = setInterval(() => void pollOrders(), 8000);
+    return () => {
+      unbindAudio();
+      clearInterval(timer);
+    };
+  }, [shopCode, importShopOrder, navigate]);
   useEffect(() => {
     const cfg = getSupabaseConfig();
     if (!hasSupabaseConfig(cfg) || products.length === 0) return;

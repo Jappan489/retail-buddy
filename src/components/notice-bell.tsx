@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Bell } from "lucide-react";
+import { Bell, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useStockStore } from "@/lib/store";
@@ -11,6 +11,7 @@ import { reminderText } from "@/lib/installments";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { useT } from "@/lib/i18n-context";
 import { cn } from "@/lib/utils";
+import { playOrderAlertSound } from "@/lib/sound";
 
 export function NoticeBell() {
   const { t } = useT();
@@ -19,6 +20,7 @@ export function NoticeBell() {
   const sales = useStockStore((s) => s.sales);
   const products = useStockStore((s) => s.products);
   const slips = useStockStore((s) => s.salarySlips);
+  const shopOrders = useStockStore((s) => s.shopOrders);
   const settings = useStockStore((s) => s.settings);
   const readIds = useStockStore((s) => s.noticeReadIds);
   const markRead = useStockStore((s) => s.markNoticesRead);
@@ -32,9 +34,10 @@ export function NoticeBell() {
         products,
         slips,
         settings,
+        shopOrders,
         shopKind: settings.shopKind,
       }),
-    [sales, products, slips, settings],
+    [sales, products, slips, settings, shopOrders],
   );
   const unread = unreadCount(notices, readIds);
 
@@ -98,45 +101,75 @@ export function NoticeBell() {
         <>
           <button
             type="button"
-            className="fixed inset-0 z-40 cursor-default bg-fg/20"
+            className="fixed inset-0 z-[90] cursor-default bg-black/35 backdrop-blur-[1px]"
             aria-label={t("common.close")}
             onClick={() => setOpen(false)}
           />
           <div
             data-testid="notice-panel"
-            className="absolute right-0 top-12 z-50 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-[var(--radius-lg)] bg-surface shadow-[var(--shadow-nav)] ring-1 ring-border"
+            style={{ top: "max(4.75rem, calc(env(safe-area-inset-top) + 3.75rem))" }}
+            className="fixed inset-x-3 z-[100] mx-auto max-w-md overflow-hidden rounded-[var(--radius-xl)] bg-surface shadow-[var(--shadow-soft)] ring-1 ring-border md:inset-x-auto md:right-6 md:w-96"
           >
-            <div className="border-b border-border px-3 py-2">
-              <p className="text-[13px] font-semibold text-fg">{t("bell.title")}</p>
-              <p className="text-[11px] text-muted">{t("bell.sub")}</p>
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="text-[14px] font-bold text-fg">{t("bell.title")}</p>
+                <p className="text-[11px] text-muted">{t("bell.sub")}</p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playOrderAlertSound();
+                    toast.success("Order alert sound tested!");
+                  }}
+                  className="flex h-8 items-center gap-1 rounded-full bg-elevated px-2.5 text-[11px] font-semibold text-fg hover:bg-muted-surface"
+                  title="Test alert sound"
+                >
+                  <Volume2 className="size-3.5 text-primary" />
+                  <span>Sound</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-elevated text-muted hover:text-fg"
+                  aria-label={t("common.close")}
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
             </div>
-            <div className="max-h-[60vh] overflow-y-auto p-2">
+            <div className="max-h-[65svh] overflow-y-auto p-2.5">
               {callToday.length ? (
                 <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-subtle">
                   {t("bell.callToday")}
                 </p>
               ) : null}
               {notices.length === 0 ? (
-                <p className="px-2 py-6 text-center text-[13px] text-muted">
+                <p className="px-2 py-8 text-center text-[13px] text-muted">
                   {t("bell.empty")}
                 </p>
               ) : (
                 notices.map((n) => (
                   <div
                     key={n.id}
-                    className="mb-1.5 rounded-[var(--radius-md)] bg-elevated px-3 py-2"
+                    className={cn(
+                      "mb-2 rounded-[var(--radius-md)] px-3 py-2.5",
+                      n.kind === "order"
+                        ? "border border-primary/25 bg-primary-dim/70"
+                        : "bg-elevated",
+                    )}
                   >
-                    <p className="text-[13px] font-semibold text-fg">{n.title}</p>
-                    <p className="text-[11px] text-muted">{n.body}</p>
+                    <p className="text-[13px] font-bold text-fg">{n.title}</p>
+                    <p className="text-[11.5px] text-muted">{n.body}</p>
                     {n.amount ? (
-                      <p className="mt-0.5 text-[13px] font-semibold tabular text-fg">
+                      <p className="mt-0.5 text-[13px] font-bold tabular text-fg">
                         {formatINR(n.amount)}
                       </p>
                     ) : null}
                     <div className="mt-2 flex gap-1.5">
                       {n.href ? (
                         <Button
-                          variant="secondary"
+                          variant={n.kind === "order" ? "default" : "secondary"}
                           size="sm"
                           className="flex-1"
                           onClick={() => {

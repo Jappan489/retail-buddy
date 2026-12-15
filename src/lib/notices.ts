@@ -1,10 +1,17 @@
-import type { Product, SaleRecord, SalarySlip, ShopSettings } from "@/lib/types";
+import type {
+  Product,
+  SaleRecord,
+  SalarySlip,
+  ShopOrder,
+  ShopSettings,
+} from "@/lib/types";
 import { dueCallList, ymd } from "@/lib/installments";
 import { remainingAmount } from "@/lib/payment";
 import { expiryAlerts } from "@/lib/pharmacy";
 import { currentMonth } from "@/lib/salary";
+import { formatINR } from "@/lib/utils";
 
-export type NoticeKind = "due_call" | "expiry" | "salary" | "reorder";
+export type NoticeKind = "order" | "due_call" | "expiry" | "salary" | "reorder";
 
 export type AppNotice = {
   id: string;
@@ -22,10 +29,25 @@ export function buildNotices(opts: {
   products: Product[];
   slips: SalarySlip[];
   settings: ShopSettings;
+  shopOrders?: ShopOrder[];
   shopKind?: string;
 }): AppNotice[] {
   const today = ymd();
   const out: AppNotice[] = [];
+
+  for (const ord of opts.shopOrders ?? []) {
+    if (ord.status !== "new") continue;
+    out.push({
+      id: `ord_${ord.id}`,
+      kind: "order",
+      title: `New order: ${ord.customerName}`,
+      body: `${ord.lines.length} item(s) · ${ord.fulfillment}`,
+      amount: ord.total,
+      phone: ord.customerPhone,
+      href: "/orders",
+      at: ord.createdAt,
+    });
+  }
 
   for (const row of dueCallList(opts.sales, today)) {
     out.push({
