@@ -162,6 +162,7 @@ export function App() {
   const [fulfill, setFulfill] = useState<"pickup" | "delivery">("delivery");
   const [placing, setPlacing] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState<"all" | "active" | "history">("all");
   const [orders, setOrders] = useState<CustomerOrder[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("rb_cust_orders") || "[]") as CustomerOrder[];
@@ -207,6 +208,19 @@ export function App() {
     }
   }, [apiBase, shopCode]);
 
+  const mergeOrders = (remote: CustomerOrder[]) => {
+    setOrders((prev) => {
+      const map = new Map<string, CustomerOrder>();
+      for (const o of prev) map.set(o.id, o);
+      for (const o of remote) map.set(o.id, o);
+      const merged = Array.from(map.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+      localStorage.setItem("rb_cust_orders", JSON.stringify(merged));
+      return merged;
+    });
+  };
+
   const loadOrders = useCallback(async () => {
     const cleanPhone = phone.replace(/\D/g, "");
     if (cleanPhone.length < 10) return;
@@ -214,10 +228,7 @@ export function App() {
       const cfg = getSupabaseConfig();
       if (hasSupabaseConfig(cfg)) {
         const list = await fetchCustomerOrdersSupabase(cfg, cleanPhone);
-        if (list.length > 0) {
-          setOrders(list);
-          localStorage.setItem("rb_cust_orders", JSON.stringify(list));
-        }
+        if (list.length > 0) mergeOrders(list);
         return;
       }
       const res = await fetch(
@@ -226,8 +237,7 @@ export function App() {
       if (!res.ok) return;
       const data = (await res.json()) as { orders?: CustomerOrder[] };
       if (Array.isArray(data.orders) && data.orders.length > 0) {
-        setOrders(data.orders);
-        localStorage.setItem("rb_cust_orders", JSON.stringify(data.orders));
+        mergeOrders(data.orders);
       }
     } catch {
       /* offline */
@@ -243,6 +253,28 @@ export function App() {
     const id = setInterval(() => void loadOrders(), 8000);
     return () => clearInterval(id);
   }, [loadOrders]);
+
+  const reorder = (o: CustomerOrder) => {
+    setCart(
+      o.lines.map((l) => ({
+        code: l.productCode,
+        name: l.productName,
+        price: l.unitPrice,
+        qty: l.quantity,
+      })),
+    );
+    setTab("cart");
+    showToast(`Added ${o.lines.length} item(s) to your cart!`);
+  };
+
+  const filteredOrders = useMemo(() => {
+    if (orderFilter === "all") return orders;
+    return orders.filter((o) => {
+      const isDone =
+        o.status === "delivered" || o.status === "billed" || o.status === "cancelled";
+      return orderFilter === "history" ? isDone : !isDone;
+    });
+  }, [orders, orderFilter]);
 
   const activeOrder = useMemo(
     () =>
@@ -790,23 +822,63 @@ export function App() {
         {tab === "orders" ? (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-[#141c17]">My Orders</h2>
+              <div>
+                <h2 className="text-lg font-extrabold text-[#141c17]">
+                  Orders &amp; History
+                </h2>
+                {orders.length > 0 ? (
+                  <p className="text-[11px] text-[#64746b]">
+                    {orders.length} order(s) · Total spent{" "}
+                    <strong className="text-[#141c17]">
+                      {formatINR(orders.reduce((s, o) => s + o.total, 0))}
+                    </strong>
+                  </p>
+                ) : null}
+              </div>
               <button
                 type="button"
                 onClick={() => void loadOrders()}
-                className="flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#16a34a] shadow-2xs"
+                className="flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-[#16a34a] shadow-2xs"
               >
                 <RefreshCw className="size-3.5" />
                 Refresh
               </button>
             </div>
-            {orders.length === 0 ? (
+
+            {orders.length > 0 ? (
+              <div className="flex gap-1.5 rounded-full bg-white p-1 shadow-2xs ring-1 ring-[#e5ece8]">
+                {(
+                  [
+                    { id: "all", label: "All Orders" },
+                    { id: "active", label: "Live / Active" },
+                    { id: "history", label: "Past History" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setOrderFilter(f.id)}
+                    className={`h-8 flex-1 rounded-full text-xs font-bold transition-colors ${
+                      orderFilter === f.id
+                        ? "bg-[#16a34a] text-white"
+                        : "text-[#64746b]"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {filteredOrders.length === 0 ? (
               <div className="rounded-3xl border border-dashed border-[#cfd9d3] bg-white px-4 py-12 text-center text-sm text-[#64746b]">
-                No orders yet. Place your first order from Home!
+                {orders.length === 0
+                  ? "No orders yet. Place your first order from Home!"
+                  : "No orders in this filter."}
               </div>
             ) : (
               <ul className="space-y-3">
-                {orders.map((o) => {
+                {filteredOrders.map((o) => {
                   const info = getTrackerInfo(o.status, o.fulfillment, shop.name);
                   const steps =
                     o.fulfillment === "pickup"
@@ -887,7 +959,13 @@ export function App() {
                         <div className="flex items-center justify-between text-[11px] text-[#64746b]">
                           <span className="font-bold text-[#141c17]">{o.id}</span>
                           <span className="capitalize">
-                            {o.fulfillment} · {new Date(o.createdAt).toLocaleDateString("en-IN")}
+                            {o.fulfillment} ·{" "}
+                            {new Date(o.createdAt).toLocaleString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
                           </span>
                         </div>
 
@@ -904,9 +982,15 @@ export function App() {
                           ))}
                         </ul>
 
-                        <div className="flex justify-between border-t border-[#e5ece8] pt-2 text-xs font-extrabold text-[#141c17]">
-                          <span>Total</span>
-                          <span>{formatINR(o.total)}</span>
+                        <div className="flex items-center justify-between border-t border-[#e5ece8] pt-2 text-xs font-extrabold text-[#141c17]">
+                          <span>Total · {formatINR(o.total)}</span>
+                          <button
+                            type="button"
+                            onClick={() => reorder(o)}
+                            className="rounded-full bg-[#EAF7EE] px-3 py-1 text-[11px] font-extrabold text-[#15803D] hover:bg-[#16a34a] hover:text-white"
+                          >
+                            Reorder
+                          </button>
                         </div>
                       </div>
                     </li>
