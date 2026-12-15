@@ -43,3 +43,5 @@ drop policy if exists "public_shop_order_all" on public_shop_order;
 create policy "public_shop_order_all"
   on public_shop_order for all
   using (true) with check (true);
+
+grant select, insert, update, delete on table public_shop_config, public_shop_order to anon, authenticated;

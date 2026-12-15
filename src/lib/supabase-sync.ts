@@ -3,6 +3,9 @@ export type SupabaseConfig = {
   anonKey: string;
 };
 
+const DEFAULT_SUPA_URL = "https://jpvkpaqiyhngpnjfcikv.supabase.co";
+const DEFAULT_SUPA_KEY = "sb_publishable_a3DlD5Ywys6plXDdQuI3FQ_29uZLIfg";
+
 const KEY_URL = "rb_supa_url";
 const KEY_ANON = "rb_supa_anon";
 
@@ -10,11 +13,16 @@ export function getSupabaseConfig(): SupabaseConfig {
   const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
   if (typeof localStorage === "undefined") {
-    return { url: envUrl || "", anonKey: envKey || "" };
+    return {
+      url: envUrl || DEFAULT_SUPA_URL,
+      anonKey: envKey || DEFAULT_SUPA_KEY,
+    };
   }
   return {
-    url: (localStorage.getItem(KEY_URL) || envUrl || "").trim().replace(/\/+$/, ""),
-    anonKey: (localStorage.getItem(KEY_ANON) || envKey || "").trim(),
+    url: (localStorage.getItem(KEY_URL) || envUrl || DEFAULT_SUPA_URL)
+      .trim()
+      .replace(/\/+$/, ""),
+    anonKey: (localStorage.getItem(KEY_ANON) || envKey || DEFAULT_SUPA_KEY).trim(),
   };
 }
 
@@ -31,7 +39,9 @@ export function hasSupabaseConfig(cfg = getSupabaseConfig()): boolean {
 function headers(cfg: SupabaseConfig, extra?: Record<string, string>) {
   return {
     apikey: cfg.anonKey,
-    Authorization: `Bearer ${cfg.anonKey}`,
+    ...(cfg.anonKey.startsWith("eyJ")
+      ? { Authorization: `Bearer ${cfg.anonKey}` }
+      : {}),
     "Content-Type": "application/json",
     ...extra,
   };
